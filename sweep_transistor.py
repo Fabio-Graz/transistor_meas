@@ -19,6 +19,14 @@ elif sys.platform.startswith("linux"):
 else:
     raise RuntimeError(f"Unsupported platform: {sys.platform}")
 
+
+
+# Connection mode: "USB" or "LAN"
+CONNECTION_MODE = "LAN"  # options: "USB" and "LAN" (ethernet)
+
+# LAN settings (only used when CONNECTION_MODE = "LAN")
+KEITHLEY_IP = "10.42.0.203"  # Your 2612B IP address
+
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Sweep parameters (converted according to your requirements)
@@ -29,25 +37,55 @@ POINTS = int((STOP_V - START_V) / STEP_V) + 1  # 161 points
 STIME = 0.1             # settling time per step (approximately 0.05 V/s)
 
 GATE_V = 0.6           # smua fixed voltage (-0.6 for OECT, 0.6 for BJT)
-GATE_COMPLIANCE = 1e-4  # smua current limit (1e-3 for OECT, 1e-5 for BJT)
+GATE_COMPLIANCE = 1e-3  # smua current limit (1e-3 for OECT, 1e-5 for BJT)
 DRAIN_COMPLIANCE = 1e-3 # smub current limit
 
 def connect_keithley(model="2612B"):
     rm = pyvisa.ResourceManager() if VISA_BACKEND is None else pyvisa.ResourceManager(VISA_BACKEND)
-    candidates = [r for r in rm.list_resources() if r.startswith("USB")]
-    if not candidates:
-        raise RuntimeError("No USB VISA resources found.")
-    for res in candidates:
+
+
+    if CONNECTION_MODE == "LAN":
+        # Try VXI-11 first
+        resource = f"TCPIP0::{KEITHLEY_IP}::INSTR"
         try:
-            inst = rm.open_resource(res)
+            inst = rm.open_resource(resource)
+            inst.timeout = 10000
             idn = inst.query("*IDN?").strip()
             if model in idn:
-                print(f"Connected to: {idn}")
+                print(f"Connected via LAN (VXI-11): {idn}")
                 return inst
             inst.close()
-        except Exception:
-            continue
-    raise RuntimeError(f"No instrument matching '{model}' found.")
+        except Exception as e:
+            print(f"VXI-11 failed: {e}, trying raw socket...")
+
+        # Fallback to raw socket
+        resource = f"TCPIP0::{KEITHLEY_IP}::5025::SOCKET"
+        inst = rm.open_resource(resource)
+        inst.read_termination = '\n'  # Socket mode requires explicit terminator
+        inst.timeout = 10000
+        idn = inst.query("*IDN?").strip()
+        if model in idn:
+            print(f"Connected via LAN (raw socket): {idn}")
+            return inst
+        inst.close()
+        raise RuntimeError(f"No instrument found at {KEITHLEY_IP}")
+    else:
+        # Original USB logic remains unchanged
+
+        candidates = [r for r in rm.list_resources() if r.startswith("USB")]
+        if not candidates:
+            raise RuntimeError("No USB VISA resources found.")
+        for res in candidates:
+            try:
+                inst = rm.open_resource(res)
+                idn = inst.query("*IDN?").strip()
+                if model in idn:
+                    print(f"Connected to: {idn}")
+                    return inst
+                inst.close()
+            except Exception:
+                continue
+        raise RuntimeError(f"No instrument matching '{model}' found.")
 
 def configure_channels(inst):
     """Configure smua as fixed voltage source, smub as sweep source."""
@@ -153,7 +191,13 @@ def run_sweep_live(inst):
     finally:
         inst.write("smua.source.output = smua.OUTPUT_OFF")
         inst.write("smub.source.output = smub.OUTPUT_OFF")
-
+        # Query the instrument's error queue via TSP, not Python
+        try:
+            err = inst.query("print(errorqueue.next())").strip()
+            print(f"Error queue after sweep: {err}")
+            inst.write("errorqueue.clear()")
+        except Exception as e:
+            print(f"Could not read error queue: {e}")
 
 
 

@@ -13,6 +13,7 @@ from scipy.optimize import minimize_scalar
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+#
 # ---------------------------------------------------------------
 # Platform adapter
 # ---------------------------------------------------------------

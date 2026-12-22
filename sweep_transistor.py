@@ -23,6 +23,9 @@ if sys.platform.startswith("win"):
 elif sys.platform.startswith("linux"):
     VISA_BACKEND = "@py"
     DATA_DIR = Path.home() / "keithley_data"
+elif sys.platform.startswith("darwin"):
+    VISA_BACKEND = "@py"
+    DATA_DIR = Path.home() / "keithley_data"
 else:
     raise RuntimeError(f"Unsupported platform: {sys.platform}")
 
